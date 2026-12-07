@@ -1,0 +1,37 @@
+name: daum-to-gmail
+
+on:
+  schedule:
+    # 네이버와 같은 방식: 한 번 켜지면 약 5시간 40분 동안 10초마다 확인, 30분마다 다음 실행이 이어받음.
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      since_date:
+        description: "이 날짜부터 복사 (예: 07-Dec-2026, 비우면 오늘부터)"
+        required: false
+        default: ""
+
+concurrency:
+  group: daum-to-gmail
+  cancel-in-progress: false
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use Daum server
+        # copy_mail.py 는 그대로 두고, 이 실행에서만 접속 서버를 다음(imap.daum.net)으로 바꿈
+        run: sed -i 's/imap\.naver\.com/imap.daum.net/' copy_mail.py
+      - name: Copy mail
+        env:
+          NAVER_USER: ${{ secrets.DAUM_USER }}
+          NAVER_PASS: ${{ secrets.DAUM_PASS }}
+          # 받는 곳 = a01075119810 지메일 계정의 Apps Script 웹 앱 (네이버용 GAS_URL 과 별개)
+          GAS_URL: ${{ secrets.DAUM_GAS_URL }}
+          SINCE_DATE: ${{ github.event.inputs.since_date }}
+          DAYS: "0"
+          LOOP_MINUTES: "340"
+          INTERVAL_SECONDS: "10"
+        run: python copy_mail.py
