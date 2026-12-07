@@ -3,7 +3,7 @@
 copy_mail.py(네이버용)는 받은메일함만 보지만, 다음 메일은 필터로 업체별 폴더에 바로 들어가므로
 이 스크립트는 모든 폴더(보낸·임시·스팸·휴지통 등 제외)를 돌며 새 메일을 복사한다.
 - 다음: EXAMINE(읽기 전용) + BODY.PEEK 만 사용(copy_mail.ReadOnlyIMAP 이 쓰기 명령 차단). 읽음 표시 안 바뀜.
-- 지메일: 같은 Message-ID 가 이미 있으면 건너뜀(받는 곳 웹 앱 GAS_URL).
+- 지메일: 같은 Message-ID 가 이미 있으면 건너뜀(받는 곳 웹 앱 GAS_URL). 다음 폴더 이름을 라벨 "다음/<폴더>" 로 붙임.
 - 환경 변수: DAUM_USER, DAUM_PASS, GAS_URL, SINCE_DATE(예: 07-Sep-2026) 또는 DAYS, LOOP_MINUTES, INTERVAL_SECONDS
 """
 import os
@@ -19,7 +19,26 @@ HOST = "imap.daum.net"
 # 받은 메일이 아닌 폴더(이름·특수 표시로 제외)
 SKIP_FLAGS = ("\\Sent", "\\Drafts", "\\Trash", "\\Junk", "\\Noselect", "\\All", "\\Flagged")
 SKIP_NAMES = ("보낸메일함", "내게쓴메일함", "임시보관함", "예약메일함", "스팸메일함", "스팸함", "휴지통",
-              "Sent", "Drafts", "Trash", "Spam", "Junk", "보낸편지함", "임시보관", "수신확인")
+              "Sent", "Drafts", "Trash", "Spam", "Junk", "보낸편지함", "임시보관", "수신확인",
+              "예약편지함", "내게쓴편지함")
+
+
+class LabelReceiver(cm.Receiver):
+    """지메일에 넣을 때(또는 이미 있을 때) 다음 폴더 이름을 라벨 "다음/<폴더>" 로 붙임."""
+    label = ""
+
+    def has(self, mid):
+        p = {"op": "has", "ids": [mid]}
+        if self.label:
+            p["label"] = self.label
+        return bool(self._post(p)["has"][0])
+
+    def put(self, raw, when):
+        p = {"op": "put", "raw": base64.b64encode(raw).decode()}
+        if self.label:
+            p["label"] = self.label
+        self._post(p)
+        return True
 
 
 def utf7_decode(s):
@@ -77,7 +96,7 @@ def main():
     if not since:
         days = int(os.environ.get("DAYS", "0") or 0)
         since = (datetime.now(cm.KST) - timedelta(days=days)).strftime("%d-%b-%Y")
-    g = cm.Receiver(gas_url)
+    g = LabelReceiver(gas_url)
     loop_min = float(os.environ.get("LOOP_MINUTES", "0") or 0)
     interval = int(os.environ.get("INTERVAL_SECONDS", "60") or 60)
     end = time.time() + loop_min * 60
@@ -107,6 +126,7 @@ def main():
                 uids = [u for u in (data[0].split() if data and data[0] else []) if int(u) > last.get(raw, 0)]
                 if uids:
                     cm.log("[%s]" % name)
+                    g.label = "" if name.upper() == "INBOX" else name
                     f, c = cm.copy_uids(n, g, uids)
                     total_fail += f
                     last[raw] = max(last.get(raw, 0), max(int(u) for u in uids))
