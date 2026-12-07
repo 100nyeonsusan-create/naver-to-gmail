@@ -1,0 +1,137 @@
+"""다음 메일(모든 받은 메일 폴더) -> 지메일 받은편지함 복사. 다음 메일은 읽기 전용.
+
+copy_mail.py(네이버용)는 받은메일함만 보지만, 다음 메일은 필터로 업체별 폴더에 바로 들어가므로
+이 스크립트는 모든 폴더(보낸·임시·스팸·휴지통 등 제외)를 돌며 새 메일을 복사한다.
+- 다음: EXAMINE(읽기 전용) + BODY.PEEK 만 사용(copy_mail.ReadOnlyIMAP 이 쓰기 명령 차단). 읽음 표시 안 바뀜.
+- 지메일: 같은 Message-ID 가 이미 있으면 건너뜀(받는 곳 웹 앱 GAS_URL).
+- 환경 변수: DAUM_USER, DAUM_PASS, GAS_URL, SINCE_DATE(예: 07-Sep-2026) 또는 DAYS, LOOP_MINUTES, INTERVAL_SECONDS
+"""
+import os
+import re
+import sys
+import time
+import base64
+from datetime import datetime, timedelta
+
+import copy_mail as cm
+
+HOST = "imap.daum.net"
+# 받은 메일이 아닌 폴더(이름·특수 표시로 제외)
+SKIP_FLAGS = ("\\Sent", "\\Drafts", "\\Trash", "\\Junk", "\\Noselect", "\\All", "\\Flagged")
+SKIP_NAMES = ("보낸메일함", "내게쓴메일함", "임시보관함", "예약메일함", "스팸메일함", "스팸함", "휴지통",
+              "Sent", "Drafts", "Trash", "Spam", "Junk", "보낸편지함", "임시보관", "수신확인")
+
+
+def utf7_decode(s):
+    """IMAP 수정 UTF-7 폴더 이름 -> 보통 글자."""
+    def dec(m):
+        t = m.group(1)
+        if t == "":
+            return "&"
+        t = t.replace(",", "/")
+        t += "=" * (-len(t) % 4)
+        return base64.b64decode(t).decode("utf-16-be")
+    return re.sub(r"&([^-]*)-", dec, s)
+
+
+def list_folders(n):
+    typ, data = n.list()
+    out = []
+    for line in data or []:
+        s = line.decode("utf-8", "replace") if isinstance(line, bytes) else str(line)
+        m = re.match(r'\((?P<flags>[^)]*)\)\s+(?P<sep>"[^"]*"|NIL)\s+(?P<name>.+)$', s)
+        if not m:
+            continue
+        flags = m.group("flags")
+        raw = m.group("name").strip()
+        if raw.startswith('"') and raw.endswith('"'):
+            raw = raw[1:-1]
+        name = utf7_decode(raw)
+        if any(f.lower() in flags.lower() for f in SKIP_FLAGS):
+            continue
+        if any(name == k or name.endswith("/" + k) for k in SKIP_NAMES):
+            continue
+        out.append((raw, name))
+    return out
+
+
+def q(raw):
+    return '"%s"' % raw.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def uidnext(n, raw):
+    typ, d = n.status(q(raw), "(UIDNEXT)")
+    if typ != "OK" or not d or not d[0]:
+        return None
+    m = re.search(rb"UIDNEXT (\d+)", d[0] if isinstance(d[0], bytes) else d[0].encode())
+    return int(m.group(1)) if m else None
+
+
+def main():
+    du = cm.cred("DAUM_USER", "다음 메일 주소", False)
+    dp = cm.cred("DAUM_PASS", "다음 비밀번호(앱 비밀번호)")
+    gas_url = os.environ.get("GAS_URL", "").strip()
+    if not gas_url:
+        sys.exit("GAS_URL 필요")
+    since = os.environ.get("SINCE_DATE", "").strip()
+    if not since:
+        days = int(os.environ.get("DAYS", "0") or 0)
+        since = (datetime.now(cm.KST) - timedelta(days=days)).strftime("%d-%b-%Y")
+    g = cm.Receiver(gas_url)
+    loop_min = float(os.environ.get("LOOP_MINUTES", "0") or 0)
+    interval = int(os.environ.get("INTERVAL_SECONDS", "60") or 60)
+    end = time.time() + loop_min * 60
+    n = None
+    last = {}      # 폴더 -> 이미 본 마지막 UID
+    seen_next = {} # 폴더 -> 마지막으로 본 UIDNEXT
+    folders = []
+    total_fail = 0
+    while True:
+        try:
+            if n is None:
+                n = cm.ReadOnlyIMAP(HOST, 993)
+                n.login(du, dp)
+                folders = list_folders(n)
+                cm.log("확인할 폴더 %d개: %s" % (len(folders), ", ".join(nm for _, nm in folders)))
+            for raw, name in folders:
+                nx = uidnext(n, raw)
+                if raw in last and nx is not None and seen_next.get(raw) == nx:
+                    continue  # 바뀐 것 없음
+                typ, _ = n.select(q(raw), readonly=True)  # EXAMINE
+                if typ != "OK":
+                    continue
+                if raw in last:
+                    typ, data = n.uid("SEARCH", None, "UID", "%d:*" % (last[raw] + 1))
+                else:
+                    typ, data = n.uid("SEARCH", None, "SINCE", since)
+                uids = [u for u in (data[0].split() if data and data[0] else []) if int(u) > last.get(raw, 0)]
+                if uids:
+                    cm.log("[%s]" % name)
+                    f, c = cm.copy_uids(n, g, uids)
+                    total_fail += f
+                    last[raw] = max(last.get(raw, 0), max(int(u) for u in uids))
+                elif raw not in last:
+                    typ, d = n.uid("SEARCH", None, "ALL")
+                    allu = d[0].split() if d and d[0] else []
+                    last[raw] = int(allu[-1]) if allu else 0
+                seen_next[raw] = nx
+        except Exception as e:
+            cm.log("연결 오류, 다시 연결:", type(e).__name__, str(e)[:120])
+            try:
+                n and n.logout()
+            except Exception:
+                pass
+            n = None
+        if time.time() + interval > end:
+            break
+        time.sleep(interval)
+    try:
+        n and n.logout()
+    except Exception:
+        pass
+    if total_fail and not loop_min:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
