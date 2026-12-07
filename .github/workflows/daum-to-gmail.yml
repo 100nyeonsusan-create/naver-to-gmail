@@ -27,6 +27,9 @@ jobs:
           DAUM_PASS: ${{ secrets.DAUM_PASS }}
           # 받는 곳 = a01075119810 지메일 계정의 Apps Script 웹 앱 (네이버용 GAS_URL 과 별개)
           GAS_URL: ${{ secrets.DAUM_GAS_URL }}
+          # 새 메일이 들어오면 철의장 시트 자동입력을 바로 깨움(비밀 토큰 필요)
+          DAUM_ORDER_URL: ${{ secrets.DAUM_ORDER_URL }}
+          DAUM_ORDER_TOKEN: ${{ secrets.DAUM_ORDER_TOKEN }}
           SINCE_DATE: ${{ github.event.inputs.since_date }}
           DAYS: "0"
           LOOP_MINUTES: "340"
