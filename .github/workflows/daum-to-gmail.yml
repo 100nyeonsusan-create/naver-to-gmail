@@ -21,17 +21,15 @@ jobs:
     timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
-      - name: Use Daum server
-        # copy_mail.py 는 그대로 두고, 이 실행에서만 접속 서버를 다음(imap.daum.net)으로 바꿈
-        run: sed -i 's/imap\.naver\.com/imap.daum.net/' copy_mail.py
       - name: Copy mail
         env:
-          NAVER_USER: ${{ secrets.DAUM_USER }}
-          NAVER_PASS: ${{ secrets.DAUM_PASS }}
+          DAUM_USER: ${{ secrets.DAUM_USER }}
+          DAUM_PASS: ${{ secrets.DAUM_PASS }}
           # 받는 곳 = a01075119810 지메일 계정의 Apps Script 웹 앱 (네이버용 GAS_URL 과 별개)
           GAS_URL: ${{ secrets.DAUM_GAS_URL }}
           SINCE_DATE: ${{ github.event.inputs.since_date }}
           DAYS: "0"
           LOOP_MINUTES: "340"
           INTERVAL_SECONDS: "10"
-        run: python copy_mail.py
+        # 다음은 필터로 업체별 폴더에 바로 들어가므로 모든 폴더를 보는 daum_copy.py 사용(copy_mail.py 기능 재사용)
+        run: python daum_copy.py
