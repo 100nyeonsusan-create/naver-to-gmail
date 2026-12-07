@@ -41,6 +41,24 @@ class LabelReceiver(cm.Receiver):
         return True
 
 
+def ping_sheet():
+    """새 메일을 넣었으면 철의장 시트 자동입력(Apps Script 웹 앱)을 바로 깨움. 비밀 토큰이 맞을 때만 처리됨."""
+    url = os.environ.get("DAUM_ORDER_URL", "").strip()
+    tok = os.environ.get("DAUM_ORDER_TOKEN", "").strip()
+    if not url or not tok:
+        return
+    import json, urllib.request
+    try:
+        time.sleep(5)  # 지메일 검색에 잡힐 시간
+        req = urllib.request.Request(url, data=json.dumps({"token": tok}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=300) as r:
+            r.read()
+        cm.log("철의장 시트 자동입력 요청 완료")
+    except Exception as e:
+        cm.log("철의장 시트 요청 실패:", type(e).__name__, str(e)[:100])
+
+
 def utf7_decode(s):
     """IMAP 수정 UTF-7 폴더 이름 -> 보통 글자."""
     def dec(m):
@@ -112,6 +130,7 @@ def main():
                 n.login(du, dp)
                 folders = list_folders(n)
                 cm.log("확인할 폴더 %d개: %s" % (len(folders), ", ".join(nm for _, nm in folders)))
+            copied_any = 0
             for raw, name in folders:
                 nx = uidnext(n, raw)
                 if raw in last and nx is not None and seen_next.get(raw) == nx:
@@ -129,12 +148,15 @@ def main():
                     g.label = "" if name.upper() == "INBOX" else name
                     f, c = cm.copy_uids(n, g, uids)
                     total_fail += f
+                    copied_any += c
                     last[raw] = max(last.get(raw, 0), max(int(u) for u in uids))
                 elif raw not in last:
                     typ, d = n.uid("SEARCH", None, "ALL")
                     allu = d[0].split() if d and d[0] else []
                     last[raw] = int(allu[-1]) if allu else 0
                 seen_next[raw] = nx
+            if copied_any:
+                ping_sheet()
         except Exception as e:
             cm.log("연결 오류, 다시 연결:", type(e).__name__, str(e)[:120])
             try:
