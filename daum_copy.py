@@ -41,6 +41,20 @@ class LabelReceiver(cm.Receiver):
         return True
 
 
+def work_now():
+    """근무 시간(사용자 결정): 한국 시간 평일(토·일·공휴일 제외) 08:00~19:59 에만 확인. 시간 밖에 온 메일은 다음 근무 시간 첫 확인 때 복사(최근 DAYS일 다시 봄)."""
+    now = datetime.now(cm.KST)
+    if now.weekday() >= 5 or not (8 <= now.hour < 20):
+        return False
+    try:
+        import holidays
+        if now.date() in holidays.KR():
+            return False
+    except Exception:
+        pass
+    return True
+
+
 def ping_sheet():
     """새 메일을 넣었으면 철의장 시트 자동입력(Apps Script 웹 앱)을 바로 깨움. 비밀 토큰이 맞을 때만 처리됨."""
     url = os.environ.get("DAUM_ORDER_URL", "").strip()
@@ -105,6 +119,9 @@ def uidnext(n, raw):
 
 
 def main():
+    if os.environ.get("IGNORE_HOURS", "") != "1" and not work_now():
+        cm.log("근무 시간(평일 08~20시, 공휴일 제외)이 아니라 확인하지 않고 끝냄")
+        return
     du = cm.cred("DAUM_USER", "다음 메일 주소", False)
     dp = cm.cred("DAUM_PASS", "다음 비밀번호(앱 비밀번호)")
     gas_url = os.environ.get("GAS_URL", "").strip()
@@ -112,7 +129,7 @@ def main():
         sys.exit("GAS_URL 필요")
     since = os.environ.get("SINCE_DATE", "").strip()
     if not since:
-        days = int(os.environ.get("DAYS", "0") or 0)
+        days = int(os.environ.get("DAYS", "7") or 7)
         since = (datetime.now(cm.KST) - timedelta(days=days)).strftime("%d-%b-%Y")
     g = LabelReceiver(gas_url)
     loop_min = float(os.environ.get("LOOP_MINUTES", "0") or 0)
@@ -149,7 +166,8 @@ def main():
                     f, c = cm.copy_uids(n, g, uids)
                     total_fail += f
                     copied_any += c
-                    last[raw] = max(last.get(raw, 0), max(int(u) for u in uids))
+                    if not f:  # 실패한 메일이 있으면 다음 확인 때 다시 시도(이미 넣은 건 Message-ID 로 건너뜀)
+                        last[raw] = max(last.get(raw, 0), max(int(u) for u in uids))
                 elif raw not in last:
                     typ, d = n.uid("SEARCH", None, "ALL")
                     allu = d[0].split() if d and d[0] else []
@@ -165,6 +183,9 @@ def main():
                 pass
             n = None
         if time.time() + interval > end:
+            break
+        if os.environ.get("IGNORE_HOURS", "") != "1" and not work_now():
+            cm.log("근무 시간이 끝나 멈춤")
             break
         time.sleep(interval)
     try:
