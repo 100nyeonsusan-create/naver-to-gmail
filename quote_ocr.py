@@ -7,9 +7,10 @@ import re
 import datetime as dt
 
 POR_RE = re.compile(r'(8\d{3})\s*[-_—–~]\s*([A-Z0-9]{3})\s*[-_—–~]\s*([A-Z0-9]{1,2})(?![A-Z0-9])')
-QW_RE = re.compile(r'(\d+(?:\.\d+)?)\s*/\s*(\d*\.\d+|\d+)(?![\d.])')
+# 수량/중량: "16.00 / 47.04" 또는 EasyOCR 가 칸을 나눠 읽은 "16.00\n47.04", "8.00\n,00", "8.00 /.00"
+QW_RE = re.compile(r'(?<![\d.,])(\d+\.\d{2})\s*(?:[/|]\s*)?(?:\n\s*[/|]?\s*)?([.,]\d{1,3}|\d+[.,]\d{1,3}|\d{2}(?=\s*\n))(?![\d])')
 YM_RE = re.compile(r'(20\d\d)\s*년\s*(\d{1,2})\s*월')
-DD_RE = re.compile(r'(?<!\d)(\d{1,2})\s*[일잏읾]\s*[(（]')
+DD_RE = re.compile(r'(?<!\d)(\d{1,2})\s*[일잏읾]\s*[(（]\s*([월화수목금토일]?)')
 NAME_RE = re.compile(r"[A-Z][A-Z0-9&./'\-]*(?:[ ]+(?:[A-Z][A-Z0-9&./'\-]*|\([A-Z0-9 .\-]+\)))*")
 UNITS = {"EA", "ST", "SH", "RL", "SET", "KG", "M", "PC"}
 FIX = [("니FTING", "LIFTING"), ("卜", "F"), ("—", "-"), ("–", "-")]
@@ -35,6 +36,20 @@ def ocr_pages(pdf_bytes, engine="tesseract", scale=2.0, top=0.5, psm=11):
                 w, h = img.size
                 out.append((await winocr.recognize_pil(img.crop((0, 0, w, int(h * top))), "ko")).text)
         asyncio.run(go())
+    elif engine == "hybrid":
+        # 1) tesseract(빠름)로 '공급범위' 쪽만 찾고 2) 그 쪽과 다음 쪽만 EasyOCR(한글 날짜·표 정확)
+        import pytesseract
+        heads = []
+        for i in range(len(doc)):
+            img = doc[i].render(scale=1.5).to_pil().convert("L")
+            w, h = img.size
+            t = pytesseract.image_to_string(img.crop((0, 0, w, int(h * 0.3))), lang="kor+eng", config="--psm 11")
+            if re.search(r'공\s*급\s*범\s*위|POR\s*N[O0]', t):
+                heads.append(i)
+        want = sorted(set(heads + [i + 1 for i in heads if i + 1 < len(doc)]))
+        out = [""] * len(doc)
+        for i in want:
+            out[i] = easy_text(doc[i].render(scale=scale).to_pil(), top)
     else:
         import pytesseract
         for i in range(len(doc)):
@@ -42,6 +57,22 @@ def ocr_pages(pdf_bytes, engine="tesseract", scale=2.0, top=0.5, psm=11):
             w, h = img.size
             out.append(pytesseract.image_to_string(img.crop((0, 0, w, int(h * top))), lang="kor+eng", config="--psm %d" % psm))
     return out
+
+
+_READER = None
+
+
+def easy_text(img, top=0.5):
+    """EasyOCR 결과를 줄(위→아래)·칸(왼→오른) 순서로 한 줄에 하나씩."""
+    global _READER
+    import numpy as np
+    if _READER is None:
+        import easyocr
+        _READER = easyocr.Reader(["ko", "en"], gpu=False, verbose=False)
+    w, h = img.size
+    res = _READER.readtext(np.array(img.crop((0, 0, w, int(h * top))).convert("RGB")), detail=1, paragraph=False)
+    res.sort(key=lambda x: (round(x[0][0][1] / 15), x[0][0][0]))
+    return "\n".join(x[1] for x in res)
 
 
 def groups_from_pages(pages):
@@ -93,13 +124,20 @@ def parse_group(seg, whole=""):
             name = s
             break
         r["name"] = re.sub(r'\s+', ' ', name)
-    qw = [(float(a), float(b)) for a, b in QW_RE.findall(seg)]
+    def _w(b):
+        b = b.replace(",", ".")
+        return float(b) if "." in b else float("0." + b)
+    qw = [(float(a), _w(b)) for a, b in QW_RE.findall(seg)]
     ym = [(int(a), int(b)) for a, b in YM_RE.findall(seg)]
-    dd = [int(x) for x in DD_RE.findall(seg)]
+    dd = [(int(x), wd) for x, wd in DD_RE.findall(seg)]
     dates = []
     for k in range(min(len(ym), len(dd))):
         try:
-            dates.append(dt.date(ym[k][0], ym[k][1], dd[k]))
+            d0 = dt.date(ym[k][0], ym[k][1], dd[k][0])
+            # 날짜 옆 요일 글자와 실제 요일이 다르면 숫자를 잘못 읽은 것 -> 확실하지 않음
+            if not dd[k][1] or "월화수목금토일"[d0.weekday()] != dd[k][1]:
+                d0 = None
+            dates.append(d0)
         except ValueError:
             dates.append(None)
     n = len(pors)

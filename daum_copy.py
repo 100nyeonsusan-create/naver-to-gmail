@@ -103,7 +103,7 @@ def process_quotes(dry=False):
                     pdfs.append((fn, part.get_payload(decode=True)))
             for fn, data in pdfs:
                 t0 = time.time()
-                pages = quote_ocr.ocr_pages(data, "tesseract")[:150]
+                pages = quote_ocr.ocr_pages(data, "hybrid")[:150]
                 groups = quote_ocr.groups_from_pages(pages)
                 rows, notes = quote_ocr.decide(groups, mdate)
                 cm.log("견적 OCR: %d쪽 / 묶음 %d / 넣을 줄 %d / %.0f초" % (len(pages), len(groups), len(rows), time.time() - t0))
@@ -111,12 +111,9 @@ def process_quotes(dry=False):
                     body = {"token": tok, "op": "quote", "msgid": mid, "subject": subj, "file": fn,
                             "date": mdate.isoformat(), "rows": rows, "notes": notes, "dry": dry}
                     if dry:  # 시험 때만: OCR 글자 일부를 (공개 로그가 아닌) Apps Script 속성에 남겨 진단
-                        body["why"] = ["psm11: " + g["why"] + (" ok" if g["ok"] else " X") for g in groups]
-                        for psm in (4, 3, 12):
-                            pg2 = quote_ocr.ocr_pages(data, "tesseract", psm=psm)[:150]
-                            for g in quote_ocr.groups_from_pages(pg2):
-                                body["why"].append("psm%d: %s%s" % (psm, g["why"], " ok" if g["ok"] else " X"))
-                        body["sample"] = pages[0][:1500]
+                        body["why"] = [g["why"] + (" ok" if g["ok"] else " X") for g in groups]
+                        body["sample"] = "\n".join("%s-%s-%s %s %s/%s %s" % (r["ship"], r["por"], r["seq"], r["name"], r["qty"], r["wt"], r["due"])
+                                                   for g in groups for r in g["items"])[:3000]
                     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
                     with urllib.request.urlopen(req, timeout=300) as r:
                         res = r.read().decode("utf-8", "replace")
