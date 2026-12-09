@@ -29,10 +29,17 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install holidays
         run: pip install -q holidays
+      - name: Cache OCR models
+        uses: actions/cache@v4
+        with:
+          path: ~/.EasyOCR
+          key: easyocr-ko-en-v1
       - name: Install OCR (견적서 스캔 PDF 읽기)
         run: |
           sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-kor > /dev/null
-          pip install -q pytesseract pypdfium2 pillow
+          pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install -q pytesseract pypdfium2 pillow easyocr
+          python -c "import easyocr; easyocr.Reader(['ko','en'], gpu=False, verbose=False)"
       - name: Copy mail
         env:
           DAUM_USER: ${{ secrets.DAUM_USER }}
