@@ -110,6 +110,9 @@ def process_quotes(dry=False):
                 if url and tok:
                     body = {"token": tok, "op": "quote", "msgid": mid, "subject": subj, "file": fn,
                             "date": mdate.isoformat(), "rows": rows, "notes": notes, "dry": dry}
+                    if dry:  # 시험 때만: OCR 글자 일부를 (공개 로그가 아닌) Apps Script 속성에 남겨 진단
+                        body["sample"] = "\n----\n".join(p[:1200] for p in pages[:2])
+                        body["why"] = [g["why"] + (" ok" if g["ok"] else " X") for g in groups]
                     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
                     with urllib.request.urlopen(req, timeout=300) as r:
                         res = r.read().decode("utf-8", "replace")
