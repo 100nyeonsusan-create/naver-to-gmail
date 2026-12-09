@@ -38,7 +38,67 @@ class LabelReceiver(cm.Receiver):
         if self.label:
             p["label"] = self.label
         self._post(p)
+        if is_quote(self.label, raw):
+            QUOTES.append(raw)
         return True
+
+
+QUOTES = []  # 이번에 지메일에 넣은 그라소 견적 메일(원본) -> 복사 뒤 OCR
+QUOTE_SUBJ = re.compile(r"성하\s*(긴급)?\s*견적\s*\d+\s*건")
+
+
+def is_quote(label, raw):
+    if label == "그라소 견적":
+        return True
+    try:
+        import email
+        from email.header import decode_header, make_header
+        msg = email.message_from_bytes(raw)
+        return bool(QUOTE_SUBJ.search(str(make_header(decode_header(msg.get("Subject", ""))))))
+    except Exception:
+        return False
+
+
+def process_quotes():
+    """견적서 PDF 를 전 페이지 OCR -> 급한 묶음만 철의장 시트 웹 앱(op=quote)으로 보냄. 공개 로그에는 개수만."""
+    url = os.environ.get("DAUM_ORDER_URL", "").strip()
+    tok = os.environ.get("DAUM_ORDER_TOKEN", "").strip()
+    while QUOTES:
+        raw = QUOTES.pop(0)
+        try:
+            import email, json, urllib.request
+            from email.header import decode_header, make_header
+            from email.utils import parsedate_to_datetime
+            import quote_ocr
+            msg = email.message_from_bytes(raw)
+            mid = (msg.get("Message-ID") or "").strip()
+            subj = str(make_header(decode_header(msg.get("Subject", ""))))
+            try:
+                mdate = parsedate_to_datetime(msg.get("Date")).astimezone(cm.KST).date()
+            except Exception:
+                mdate = datetime.now(cm.KST).date()
+            pdfs = []
+            for part in msg.walk():
+                fn = part.get_filename()
+                if fn:
+                    fn = str(make_header(decode_header(fn)))
+                if fn and fn.lower().endswith(".pdf"):
+                    pdfs.append((fn, part.get_payload(decode=True)))
+            for fn, data in pdfs:
+                t0 = time.time()
+                pages = quote_ocr.ocr_pages(data, "tesseract")[:150]
+                groups = quote_ocr.groups_from_pages(pages)
+                rows, notes = quote_ocr.decide(groups, mdate)
+                cm.log("견적 OCR: %d쪽 / 묶음 %d / 넣을 줄 %d / %.0f초" % (len(pages), len(groups), len(rows), time.time() - t0))
+                if url and tok:
+                    body = {"token": tok, "op": "quote", "msgid": mid, "subject": subj, "file": fn,
+                            "date": mdate.isoformat(), "rows": rows, "notes": notes}
+                    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+                    with urllib.request.urlopen(req, timeout=300) as r:
+                        res = r.read().decode("utf-8", "replace")
+                    cm.log("견적 시트 요청:", res[:60].replace("\n", " ") if res.startswith("{\"ok\"") else "완료")
+        except Exception as e:
+            cm.log("견적 처리 실패:", type(e).__name__, str(e)[:120])
 
 
 def work_now():
@@ -175,6 +235,8 @@ def main():
                 seen_next[raw] = nx
             if copied_any:
                 ping_sheet()
+            if QUOTES:
+                process_quotes()
         except Exception as e:
             cm.log("연결 오류, 다시 연결:", type(e).__name__, str(e)[:120])
             try:
