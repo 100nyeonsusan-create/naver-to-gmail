@@ -21,7 +21,7 @@ def _clean(t):
     return t
 
 
-def ocr_pages(pdf_bytes, engine="tesseract", scale=2.0, top=0.5):
+def ocr_pages(pdf_bytes, engine="tesseract", scale=2.0, top=0.5, psm=11):
     """각 페이지 위쪽(top 비율)만 OCR 한 글자 목록."""
     import pypdfium2 as pdfium
     doc = pdfium.PdfDocument(pdf_bytes)
@@ -40,7 +40,7 @@ def ocr_pages(pdf_bytes, engine="tesseract", scale=2.0, top=0.5):
         for i in range(len(doc)):
             img = doc[i].render(scale=scale).to_pil().convert("L")
             w, h = img.size
-            out.append(pytesseract.image_to_string(img.crop((0, 0, w, int(h * top))), lang="kor+eng", config="--psm 6"))
+            out.append(pytesseract.image_to_string(img.crop((0, 0, w, int(h * top))), lang="kor+eng", config="--psm %d" % psm))
     return out
 
 

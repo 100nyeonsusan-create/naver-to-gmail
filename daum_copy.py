@@ -111,8 +111,12 @@ def process_quotes(dry=False):
                     body = {"token": tok, "op": "quote", "msgid": mid, "subject": subj, "file": fn,
                             "date": mdate.isoformat(), "rows": rows, "notes": notes, "dry": dry}
                     if dry:  # 시험 때만: OCR 글자 일부를 (공개 로그가 아닌) Apps Script 속성에 남겨 진단
-                        body["sample"] = "\n----\n".join(p[:1200] for p in pages[:2])
-                        body["why"] = [g["why"] + (" ok" if g["ok"] else " X") for g in groups]
+                        body["why"] = ["psm11: " + g["why"] + (" ok" if g["ok"] else " X") for g in groups]
+                        for psm in (4, 3, 12):
+                            pg2 = quote_ocr.ocr_pages(data, "tesseract", psm=psm)[:150]
+                            for g in quote_ocr.groups_from_pages(pg2):
+                                body["why"].append("psm%d: %s%s" % (psm, g["why"], " ok" if g["ok"] else " X"))
+                        body["sample"] = pages[0][:1500]
                     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
                     with urllib.request.urlopen(req, timeout=300) as r:
                         res = r.read().decode("utf-8", "replace")
