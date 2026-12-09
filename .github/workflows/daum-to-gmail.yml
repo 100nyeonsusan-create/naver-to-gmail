@@ -12,6 +12,10 @@ on:
         description: "이 날짜부터 복사 (예: 07-Dec-2026, 비우면 오늘부터)"
         required: false
         default: ""
+      quote_test_days:
+        description: "(시험) 최근 며칠 견적 메일을 OCR 만 해 보기(시트에 안 씀). 비우면 안 함"
+        required: false
+        default: ""
 
 concurrency:
   group: daum-to-gmail
@@ -39,6 +43,7 @@ jobs:
           DAUM_ORDER_URL: ${{ secrets.DAUM_ORDER_URL }}
           DAUM_ORDER_TOKEN: ${{ secrets.DAUM_ORDER_TOKEN }}
           SINCE_DATE: ${{ github.event.inputs.since_date }}
+          QUOTE_TEST_DAYS: ${{ github.event.inputs.quote_test_days }}
           DAYS: "7"
           LOOP_MINUTES: "340"
           INTERVAL_SECONDS: "10"
