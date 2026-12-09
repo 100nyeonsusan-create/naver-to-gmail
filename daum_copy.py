@@ -59,7 +59,24 @@ def is_quote(label, raw):
         return False
 
 
-def process_quotes():
+def quote_test(n, days):
+    """(수동 실행 시험) 최근 days 일 '그라소 견적' 폴더 메일을 OCR 해서 시트에는 안 쓰고(dry) 결과만 Apps Script 에 남김."""
+    for raw, name in list_folders(n):
+        if name != "그라소 견적":
+            continue
+        n.select(q(raw), readonly=True)
+        since = (datetime.now(cm.KST) - timedelta(days=days)).strftime("%d-%b-%Y")
+        typ, data = n.uid("SEARCH", None, "SINCE", since)
+        for uid in (data[0].split() if data and data[0] else []):
+            typ, d = n.uid("FETCH", uid, "(BODY.PEEK[])")
+            body = next((p[1] for p in d if isinstance(p, tuple)), None)
+            if body:
+                QUOTES.append(body)
+        cm.log("견적 시험: %d통" % len(QUOTES))
+        process_quotes(dry=True)
+
+
+def process_quotes(dry=False):
     """견적서 PDF 를 전 페이지 OCR -> 급한 묶음만 철의장 시트 웹 앱(op=quote)으로 보냄. 공개 로그에는 개수만."""
     url = os.environ.get("DAUM_ORDER_URL", "").strip()
     tok = os.environ.get("DAUM_ORDER_TOKEN", "").strip()
@@ -92,7 +109,7 @@ def process_quotes():
                 cm.log("견적 OCR: %d쪽 / 묶음 %d / 넣을 줄 %d / %.0f초" % (len(pages), len(groups), len(rows), time.time() - t0))
                 if url and tok:
                     body = {"token": tok, "op": "quote", "msgid": mid, "subject": subj, "file": fn,
-                            "date": mdate.isoformat(), "rows": rows, "notes": notes}
+                            "date": mdate.isoformat(), "rows": rows, "notes": notes, "dry": dry}
                     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
                     with urllib.request.urlopen(req, timeout=300) as r:
                         res = r.read().decode("utf-8", "replace")
@@ -207,6 +224,10 @@ def main():
                 n.login(du, dp)
                 folders = list_folders(n)
                 cm.log("확인할 폴더 %d개: %s" % (len(folders), ", ".join(nm for _, nm in folders)))
+                qt = os.environ.get("QUOTE_TEST_DAYS", "").strip()
+                if qt:
+                    quote_test(n, int(qt))
+                    os.environ["QUOTE_TEST_DAYS"] = ""
             copied_any = 0
             for raw, name in folders:
                 nx = uidnext(n, raw)
