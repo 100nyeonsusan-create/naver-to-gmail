@@ -175,7 +175,9 @@ def decide(groups, mail_date, days=7):
             notes.append("(애매해서 넘어감) %s 급한 견적(납기 %s)인데 글자를 확실히 못 읽음(%s)" % (label, first or "?", g["why"]))
             continue
         for r in g["items"]:
-            if r["due"] and not (-3 <= (dt.date.fromisoformat(r["due"]) - mail_date).days <= 400):
+            # 납기가 이미 지난 긴급 견적도 넣음(2026-12-11 사용자 결정, 예: 12/10 메일의 12/04 납기).
+            # 날짜는 요일 글자 검사를 통과한 것만 오므로 60일 전까지는 실제 날짜로 봄.
+            if r["due"] and not (-60 <= (dt.date.fromisoformat(r["due"]) - mail_date).days <= 400):
                 notes.append("(애매해서 넘어감) %s 납기 이상(%s)" % (label, r["due"]))
                 break
         else:
